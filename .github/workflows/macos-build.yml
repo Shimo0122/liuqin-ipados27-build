@@ -34,7 +34,7 @@ defaults:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       UNIXNU_DEVICE: ${{ github.workspace }}/device
@@ -112,14 +112,35 @@ jobs:
 
       - name: Install host tools
         run: |
-          brew install llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-          if ! command -v unifdef >/dev/null; then
-            brew install unifdef
-            echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
-          fi
+          set -euo pipefail
+          D="$RUNNER_TEMP/host"
+          mkdir -p "$D/bin"
+          cd "$D"
+          fetch() {
+            curl --retry 4 -fsSL "$1" -o "$2"
+            echo "$3  $2" | shasum -a 256 -c -
+          }
+          fetch https://conda.anaconda.org/conda-forge/osx-64/micromamba-2.10.0-1.tar.bz2 mm.tar.bz2 535116f6c9ef426f43ca9500615954951fc6f0664f98d43f0d20bc02d6ee8acf
+          tar -xjf mm.tar.bz2 bin/micromamba
+          export MAMBA_ROOT_PREFIX="$D/root"
+          bin/micromamba create -y -p "$D/env" --override-channels -c conda-forge lld=23 llvm-tools=23 dtc nasm glslang bison shaderc spirv-tools unifdef
+          fetch https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz ipsw.tar.gz 8aee35509bc6798878433923006f846156e83046a12965e37946c3c333e55ec1
+          tar -xzf ipsw.tar.gz
+          install -m755 ipsw bin/ipsw
+          fetch https://ftp.gnu.org/gnu/mtools/mtools-4.0.51.tar.gz mtools.tar.gz 368d0b601724513f14feed232c4deba0cf24167fdab58dd5eb3f5938e42fb817
+          tar -xzf mtools.tar.gz
+          (cd mtools-4.0.51 && ./configure --prefix="$D" --without-x && make -j4 && make install)
+          LLVM=$(brew --prefix llvm@20)
+          test -x "$LLVM/bin/clang"
+          if [ ! -e /usr/local/opt/llvm ]; then ln -s "$LLVM" /usr/local/opt/llvm; fi
+          if [ ! -x "$D/env/bin/glslangValidator" ]; then ln -s glslang "$D/env/bin/glslangValidator"; fi
+          export PATH="$D/bin:$D/env/bin:$LLVM/bin:$PATH"
+          for tool in ipsw mformat mcopy dtc nasm glslangValidator glslc spirv-val bison unifdef lld-link llvm-objcopy; do command -v "$tool"; done
+          echo "$LLVM/bin" >> "$GITHUB_PATH"
+          echo "$D/env/bin" >> "$GITHUB_PATH"
+          echo "$D/bin" >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=$LLVM" >> "$GITHUB_ENV"
+          echo "LLD_PREFIX=$D/env" >> "$GITHUB_ENV"
 
       - name: Restore cached Turnip/Metal/AppSync runtime
         id: runtime-cache
