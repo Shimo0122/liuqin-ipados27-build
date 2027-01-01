@@ -123,7 +123,7 @@ jobs:
           fetch https://conda.anaconda.org/conda-forge/osx-64/micromamba-2.10.0-1.tar.bz2 mm.tar.bz2 535116f6c9ef426f43ca9500615954951fc6f0664f98d43f0d20bc02d6ee8acf
           tar -xjf mm.tar.bz2 bin/micromamba
           export MAMBA_ROOT_PREFIX="$D/root"
-          bin/micromamba create -y -p "$D/env" --override-channels -c conda-forge lld=23 llvm-tools=23 dtc nasm glslang bison shaderc spirv-tools unifdef
+          bin/micromamba create -y -p "$D/env" --override-channels -c conda-forge lld=20.1.8 llvm-tools=20.1.8 dtc nasm glslang bison shaderc spirv-tools unifdef
           fetch https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz ipsw.tar.gz 8aee35509bc6798878433923006f846156e83046a12965e37946c3c333e55ec1
           tar -xzf ipsw.tar.gz
           install -m755 ipsw bin/ipsw
@@ -139,6 +139,12 @@ jobs:
           echo "$LLVM/bin" >> "$GITHUB_PATH"
           echo "$D/env/bin" >> "$GITHUB_PATH"
           echo "$D/bin" >> "$GITHUB_PATH"
+          mkdir -p "$D/efi"
+          for tool in clang llvm-lib llvm-rc; do ln -s "$LLVM/bin/$tool" "$D/efi/$tool"; done
+          ln -s "$D/env/bin/lld-link" "$D/efi/lld-link"
+          "$D/efi/clang" --version
+          "$D/efi/lld-link" --version
+          echo "CLANG_BIN=$D/efi/" >> "$GITHUB_ENV"
           echo "LLVM_PREFIX=$LLVM" >> "$GITHUB_ENV"
           echo "LLD_PREFIX=$D/env" >> "$GITHUB_ENV"
 
@@ -258,6 +264,18 @@ jobs:
             include/crypto \
             lib
 
+      - name: Build UniXNU EFI package
+        id: package
+        if: ${{ inputs.steps == 'full' || inputs.steps == '' }}
+        working-directory: UniXNU
+        run: ./unixnu build package -D ../device
+
+      - name: Build liuqinPkg UEFI firmware (SILICIUM_UEFI.fd)
+        id: firmware
+        if: ${{ inputs.steps == 'full' || inputs.steps == '' }}
+        working-directory: UniXNU
+        run: ./unixnu build firmware -D ../device --uefi ../uefi-sheng
+
       - name: Build arm64e iPadOS 27 kernel & MH_FILESET prelink
         id: kernel
         working-directory: UniXNU
@@ -279,18 +297,6 @@ jobs:
           if [ -n "$REPORT" ]; then
             python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); s,m=d.get("stubbed",{}),d.get("missing",{}); print("mapping_complete:", d.get("mapping_complete"), "allow_missing:", d.get("allow_missing")); print("stubbed targets:", sum(len(v) for v in s.values()), "missing targets:", sum(len(v) for v in m.values()))' "$REPORT"
           fi
-
-      - name: Build UniXNU EFI package
-        id: package
-        if: ${{ inputs.steps == 'full' || inputs.steps == '' }}
-        working-directory: UniXNU
-        run: ./unixnu build package -D ../device
-
-      - name: Build liuqinPkg UEFI firmware (SILICIUM_UEFI.fd)
-        id: firmware
-        if: ${{ inputs.steps == 'full' || inputs.steps == '' }}
-        working-directory: UniXNU
-        run: ./unixnu build firmware -D ../device --uefi ../uefi-sheng
 
       - name: Build Turnip/Metal/AppSync runtime & payload.img
         id: payload
